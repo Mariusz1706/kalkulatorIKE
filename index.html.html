@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8" />
+<title>Kalkulator standardowy / Inwestycja odzyskanego podatku</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+ body { font-family: system-ui, Arial, sans-serif; margin: 18px; }
+ .grid { display: grid; grid-template-columns: 360px 1fr; gap: 16px; }
+ .card { border: 1px solid #ddd; border-radius: 8px; padding: 14px; background: #fff; }
+ .row { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
+ .row label { width: 230px; }
+ input[type="number"] { width: 130px; padding: 6px 8px; }
+ select { padding: 6px 8px; }
+ table { border-collapse: collapse; width: 100%; font-size: 14px; }
+ th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: right; white-space: nowrap; }
+ th { background: #f6f6f6; }
+ tfoot td { font-weight: 600; background: #fafafa; }
+ .kpi { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+ .pill { border: 1px solid #ddd; border-radius: 18px; padding: 8px 12px; background: #fafafa; }
+ .actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+ .tblwrap { overflow: auto; }
+ .muted { color: #666; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="card">
+    <h3>Parametry</h3>
+
+    <div class="row">
+      <label>Tryb</label>
+      <select id="inMode">
+        <option value="STD" selected>Kalkulator standardowy</option>
+        <option value="V2">Inwestycja odzyskanego podatku</option>
+      </select>
+    </div>
+
+    <!-- STD -->
+    <div class="row" id="rowRikzeStd">
+      <label>Spodziewany zysk roczny IKZE %</label>
+      <input id="inRikzeStd" type="number" step="0.01" value="4" />
+    </div>
+    <div class="row" id="rowTauStd">
+      <label>Podatek %</label>
+      <input id="inTauStd" type="number" step="0.01" value="19" />
+    </div>
+    <div class="row" id="rowRikeStd">
+      <label>Spodziewany zysk roczny IKE %</label>
+      <input id="inRikeStd" type="number" step="0.01" value="5" />
+    </div>
+
+    <!-- V2 -->
+    <div class="row" id="rowRikzeV2" style="display:none">
+      <label>Spodziewany zysk roczny IKZE %</label>
+      <input id="inRikzeV2" type="number" step="0.01" value="5" />
+    </div>
+    <div class="row" id="rowTauV2" style="display:none">
+      <label>Podatek %</label>
+      <input id="inTauV2" type="number" step="0.01" value="12" />
+    </div>
+
+    <div class="row">
+      <label>LATA</label>
+      <input id="inYears" type="number" min="1" max="60" value="45" />
+    </div>
+
+    <div class="row">
+      <label>Podstawowa wpłata do IKZE</label>
+      <input id="inBase" type="number" value="6000" />
+    </div>
+
+    <div class="actions">
+      <button id="btnCalc">Przelicz</button>
+      <button id="btnCsv">Export CSV</button>
+    </div>
+
+    <div class="muted">Kliknij komórkę 2. kolumny, aby nadpisać wpłatę w wybranym roku.</div>
+  </div>
+
+  <div class="card">
+    <h3>Podsumowanie</h3>
+    <div class="kpi" id="kpiStd">
+      <div class="pill">Suma IKZE: <span id="kSumaIkzeStd">0</span> zł</div>
+      <div class="pill">Podatek: <span id="kPodatekStd">0</span> zł</div>
+      <div class="pill">Suma netto IKZE: <span id="kIkzeNettoStd">0</span> zł</div>
+      <div class="pill">Suma IKZE netto + suma IKE: <span id="kNetPlusIkeStd">0</span> zł</div>
+      <div class="pill">Zysk kwotowo: <span id="kZyskKwStd">0</span> zł</div>
+      <div class="pill">Zysk procentowy: <span id="kZyskPctStd">0%</span></div>
+    </div>
+    <div class="kpi" id="kpiV2" style="display:none">
+      <div class="pill">Wynik IKZE: <span id="kWynikIkze">0</span> zł</div>
+      <div class="pill">Podatek 10%: <span id="kPodatek10">0</span> zł</div>
+      <div class="pill">Wartość netto IKZE: <span id="kNetIkze">0</span> zł</div>
+      <div class="pill">Ile zarobiłeś: <span id="kZyskKwV2">0</span> zł</div>
+      <div class="pill">Wynik na koniec w %: <span id="kZyskPctV2">0%</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Wyniki</h3>
+  <div class="tblwrap">
+    <table id="tbl">
+      <thead id="thead"></thead>
+      <tbody id="tbody"></tbody>
+      <tfoot id="tfoot"></tfoot>
+    </table>
+  </div>
+</div>
+
+<script>
+const fmt = n => n.toLocaleString('pl-PL', {maximumFractionDigits: 2});
+let rows = []; // { wpBase: number, isEdited?: boolean }
+
+function ensureRows(n) {
+  const v = Number(document.getElementById('inBase').value) || 0;
+  if (rows.length < n) {
+    for (let i = rows.length; i < n; i++) rows.push({wpBase: v, isEdited: false});
+  } else if (rows.length > n) {
+    rows = rows.slice(0, n);
+  }
+}
+
+// Uzupełnij tylko nieedytowane/puste wiersze bazą
+function fillBaseForAllYearsConditional() {
+  const v = Number(document.getElementById('inBase').value) || 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (!rows[i].isEdited || rows[i].wpBase == null) {
+      rows[i].wpBase = v;
+    }
+  }
+}
+
+function headers(mode) {
+  return mode === 'STD'
+    ? ['LATA','wpłata do IKZE','ile pracuje w IKZE','zysk roczny','podatek belki','ile masz','odzyskany podatek dzięki IKZE','tyle pracuje na IKE','zysk roczny na IKE','ile masz na koncie IKE']
+    : ['LATA','Podstawowa wpłata do IKZE','wpłata do IKZE + odzyskany podatek','ile pracuje w IKZE','zysk roczny','podatek belki','ile masz','odzyskany podatek dzięki IKZE'];
+}
+
+// STD
+function simulateSTD(rIkzePct, tauPct, rIkePct, years) {
+  const rIkze = rIkzePct/100, tau = tauPct/100, rIke = rIkePct/100;
+  let sIkze = 0, sIke = 0; const out = [];
+  let sumWp = 0, sumZyskIkze = 0, sumIkeEnd = 0;
+
+  for (let y = 1; y <= years; y++) {
+    const base = Number(rows[y-1]?.wpBase ?? 0);
+    const zwrot = base * tau;
+    const ikzeWork = sIkze + base;
+    const zyskIkze = ikzeWork * rIkze;
+    const podatekBelki = 0;
+    sIkze = ikzeWork + zyskIkze;
+
+    const ikeWork = sIke + zwrot;
+    const zyskIke = ikeWork * rIke;
+    sIke = ikeWork + zyskIke;
+
+    sumWp += base;
+    sumZyskIkze += zyskIkze;
+    sumIkeEnd = sIke;
+
+    out.push([y, base, ikzeWork, zyskIkze, podatekBelki, sIkze, zwrot, ikeWork, zyskIke, sIke]);
+  }
+
+  const sumaIKZE = sumWp + sumZyskIkze;
+  const podatek10 = sumaIKZE * 0.10;
+  const ikzeNetto = sumaIKZE * 0.90;
+  const netPlusIke = ikzeNetto + sumIkeEnd;
+  const zyskKw = netPlusIke - sumWp;
+  const zyskPct = sumWp > 0 ? (zyskKw / sumWp) * 100 : 0;
+
+  return {out, kpiStd:{sumaIKZE, podatek10, ikzeNetto, netPlusIke, zyskKw, zyskPct}};
+}
+
+// V2
+function simulateV2(rIkzePct, tauPct, years) {
+  const rIkze = rIkzePct/100, tau = tauPct/100;
+  const out = [];
+  let ileMaszPrev = 0, zwrotPrev = 0;
+
+  for (let y = 1; y <= years; y++) {
+    const base = Number(rows[y-1]?.wpBase ?? 0);
+    const wplPlus = base + (y === 1 ? 0 : zwrotPrev);
+    const ikzeWork = (y === 1) ? base : (wplPlus + ileMaszPrev);
+    const zyskIkze = ikzeWork * rIkze;
+    const ileMasz = ikzeWork + zyskIkze;
+    const zwrotBiez = wplPlus * tau;
+    const podatekBelki = 0;
+
+    out.push([y, base, wplPlus, ikzeWork, zyskIkze, podatekBelki, ileMasz, zwrotBiez]);
+
+    ileMaszPrev = ileMasz;
+    zwrotPrev = zwrotBiez;
+  }
+
+  const wynikIkze = out.length ? Number(out[out.length - 1][3]) : 0; // ostatnie “ile pracuje w IKZE”
+  const podatek10 = wynikIkze * 0.10;
+  const netIkze = wynikIkze * 0.90;
+  const sumWpBase = out.reduce((a, r) => a + Number(r[1] || 0), 0);
+  const zyskKw = netIkze - sumWpBase;
+  const zyskPct = sumWpBase > 0 ? (zyskKw / sumWpBase) * 100 : 0;
+
+  return {out, kpiV2:{wynikIkze, podatek10, netIkze, zyskKw, zyskPct}};
+}
+
+function render(mode, result) {
+  const thead = document.getElementById('thead');
+  const tbody = document.getElementById('tbody');
+  const tfoot = document.getElementById('tfoot');
+  const kpiStd = document.getElementById('kpiStd');
+  const kpiV2 = document.getElementById('kpiV2');
+  thead.innerHTML = tbody.innerHTML = tfoot.innerHTML = '';
+
+  const hdr = headers(mode);
+  const trh = document.createElement('tr');
+  hdr.forEach(h => { const th = document.createElement('th'); th.textContent = h; trh.appendChild(th); });
+  thead.appendChild(trh);
+
+  result.out.forEach((row, idx) => {
+    const tr = document.createElement('tr');
+    row.forEach((val, colIdx) => {
+      const td = document.createElement('td');
+      const editable = colIdx === 1;
+      if (editable) {
+        td.contentEditable = 'true';
+        td.dataset.row = String(idx);
+        td.dataset.field = 'wpBase';
+        td.textContent = fmt(val);
+      } else {
+        td.textContent = typeof val === 'number' ? fmt(val) : String(val);
+      }
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+
+  // Sums/ostatnie wartości do stopki
+  const sums = hdr.map((_, i) => i === 0 ? result.out.length : result.out.reduce((a,r)=>a+(Number(r[i])||0),0));
+
+  if (result.out.length > 0) {
+    if (mode === 'STD') {
+      sums[5] = Number(result.out[result.out.length - 1][5]); // ile masz -> ostatnia
+      sums[9] = Number(result.out[result.out.length - 1][9]); // ile masz na koncie IKE -> ostatnia
+    } else {
+      sums[6] = Number(result.out[result.out.length - 1][6]); // ile masz -> ostatnia
+    }
+  }
+
+  // Wiersz “Wynik”: pusto w “ile pracuje w IKZE” (STD:2 / V2:3) i “tyle pracuje na IKE” (STD:7), reszta z sums
+  const trf = document.createElement('tr');
+  for (let i = 0; i < hdr.length; i++) {
+    const td = document.createElement('td');
+    if (i === 0) {
+      td.textContent = 'Wynik';
+    } else {
+      const clearSTD = (mode === 'STD' && (i === 2 || i === 7));
+      const clearV2  = (mode === 'V2'  && (i === 3));
+      if (clearSTD || clearV2) {
+        td.textContent = '';
+      } else {
+        td.textContent = typeof sums[i] === 'number' ? fmt(sums[i]) : String(sums[i]);
+      }
+    }
+    trf.appendChild(td);
+  }
+  tfoot.innerHTML = '';
+  tfoot.appendChild(trf);
+
+  // KPI render
+  if (mode === 'STD') {
+    kpiStd.style.display = '';
+    kpiV2.style.display = 'none';
+    const k = result.kpiStd;
+    document.getElementById('kSumaIkzeStd').textContent = fmt(k.sumaIKZE);
+    document.getElementById('kPodatekStd').textContent = fmt(k.podatek10);
+    document.getElementById('kIkzeNettoStd').textContent = fmt(k.ikzeNetto);
+    document.getElementById('kNetPlusIkeStd').textContent = fmt(k.netPlusIke);
+    document.getElementById('kZyskKwStd').textContent = fmt(k.zyskKw);
+    document.getElementById('kZyskPctStd').textContent = fmt(k.zyskPct) + ' %';
+  } else {
+    kpiStd.style.display = 'none';
+    kpiV2.style.display = '';
+    const k = result.kpiV2;
+    document.getElementById('kWynikIkze').textContent = fmt(k.wynikIkze);
+    document.getElementById('kPodatek10').textContent = fmt(k.podatek10);
+    document.getElementById('kNetIkze').textContent = fmt(k.netIkze);
+    document.getElementById('kZyskKwV2').textContent = fmt(k.zyskKw);
+    document.getElementById('kZyskPctV2').textContent = fmt(k.zyskPct) + ' %';
+  }
+}
+
+function recalc() {
+  const mode = document.getElementById('inMode').value;
+  const years = Number(document.getElementById('inYears').value);
+  ensureRows(years);
+
+  // Uzupełnij tylko nieedytowane wiersze – ręczne nadpisania zostają
+  fillBaseForAllYearsConditional();
+
+  const showStd = mode === 'STD';
+  document.getElementById('rowRikzeStd').style.display = showStd ? '' : 'none';
+  document.getElementById('rowTauStd').style.display = showStd ? '' : 'none';
+  document.getElementById('rowRikeStd').style.display = showStd ? '' : 'none';
+  document.getElementById('rowRikzeV2').style.display = showStd ? 'none' : '';
+  document.getElementById('rowTauV2').style.display = showStd ? 'none' : '';
+
+  let result;
+  if (showStd) {
+    result = simulateSTD(
+      Number(document.getElementById('inRikzeStd').value),
+      Number(document.getElementById('inTauStd').value),
+      Number(document.getElementById('inRikeStd').value),
+      years
+    );
+  } else {
+    result = simulateV2(
+      Number(document.getElementById('inRikzeV2').value),
+      Number(document.getElementById('inTauV2').value),
+      years
+    );
+  }
+  render(mode, result);
+}
+
+document.getElementById('btnCalc').addEventListener('click', recalc);
+
+// Zmiana globalnej bazy nadpisuje wszystkie lata i resetuje flagę edycji
+document.getElementById('inBase').addEventListener('input', () => {
+  const v = Number(document.getElementById('inBase').value) || 0;
+  for (let i = 0; i < rows.length; i++) {
+    rows[i].wpBase = v;
+    rows[i].isEdited = false;
+  }
+  recalc();
+});
+
+document.getElementById('inYears').addEventListener('change', () => {
+  ensureRows(Number(document.getElementById('inYears').value));
+  recalc();
+});
+
+// Edycja inline – zapamiętaj, że rok był nadpisany ręcznie
+document.addEventListener('blur', (ev) => {
+  const el = ev.target;
+  if (!(el instanceof HTMLElement)) return;
+  if (el.tagName === 'TD' && el.dataset.field === 'wpBase') {
+    const idx = Number(el.parentElement.rowIndex) - 1;
+    const val = Number(String(el.textContent).replace(/\s/g,'').replace(',', '.'));
+    if (!Number.isNaN(val) && idx >= 0 && idx < rows.length) {
+      rows[idx].wpBase = val;
+      rows[idx].isEdited = true;
+      recalc();
+    }
+  }
+}, true);
+
+// CSV z BOM UTF‑8
+document.getElementById('btnCsv').addEventListener('click', () => {
+  const trs = document.querySelectorAll('#tbl tr');
+  const rowsCsv = [];
+  trs.forEach(tr => {
+    const cells = tr.querySelectorAll('th,td');
+    const row = [];
+    cells.forEach(c => {
+      let text = String(c.textContent).replace(/\u00A0/g,' ').replace(/\r?\n/g, ' ').trim();
+      if (/[;"\n]/.test(text)) text = '"' + text.replace(/"/g, '""') + '"';
+      row.push(text);
+    });
+    rowsCsv.push(row.join(';'));
+  });
+  const csvString = '\uFEFF' + rowsCsv.join('\n');
+  const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'kalkulator-ikze-ike-v3-sumy.csv';
+  a.click();
+});
+
+window.addEventListener('load', () => {
+  ensureRows(Number(document.getElementById('inYears').value));
+  recalc();
+});
+</script>
+</body>
+</html>
